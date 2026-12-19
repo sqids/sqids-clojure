@@ -2,101 +2,118 @@
 
 [![sqids-clojure on Clojars](https://img.shields.io/clojars/v/org.sqids/sqids-clojure.svg)](https://clojars.org/org.sqids/sqids-clojure) [![workflow status](https://github.com/sqids/sqids-clojure/actions/workflows/clojure.yml/badge.svg)](https://github.com/sqids/sqids-clojure/actions/workflows/clojure.yml)
 
-Sqids (pronounced "squids") is a small library that lets you generate
-YouTube-looking IDs from numbers. It's good for link shortening, fast &
-URL-safe ID generation and decoding back into numbers for quicker database
-lookups.
+Sqids turns a sequence of non-negative integers into a short ID and back again.
+Clojure and ClojureScript share the same implementation and need no additional
+runtime dependencies.
 
-`sqids-clojure` supports both Clojure and ClojureScript! In a Clojure
-environment, `sqids-clojure` wraps
-[`sqids-java`](https://github.com/sqids/sqids-java). In a ClojureScript
-environment, `sqids-clojure` wraps
-[`sqids-javascript`](https://github.com/sqids/sqids-javascript).
+## Installation
 
-If you notice any issues with decoding or encoding, these are likely an issue in
-the upstream wrapped Sqids library.
+Use the latest release on [Clojars](https://clojars.org/org.sqids/sqids-clojure).
 
-## Getting started
-
-[CLI/`deps.edn`](https://clojure.org/reference/deps_and_cli) dependency
-information:
+For `deps.edn`, add this entry to `:deps`.
 
 ```clojure
-;; maven
-org.sqids/sqids-clojure {:mvn/version "1.0.15"}
+org.sqids/sqids-clojure {:mvn/version "2.0.0"}
 ```
 
-[Leiningen](https://leiningen.org/) dependency information:
+For Leiningen, add this vector to `:dependencies`.
 
 ```clojure
-[org.sqids/sqids-clojure "1.0.15"]
+[org.sqids/sqids-clojure "2.0.0"]
 ```
 
-After installation, require `sqids-clojure`:
+## Usage
 
 ```clojure
 (require '[org.sqids.clojure :as sqids])
+
+(def codec (sqids/sqids))
+(sqids/encode codec [1 2 3]) ; "86Rf07"
+(sqids/decode codec "86Rf07") ; [1 2 3]
 ```
 
-## Examples
-
-Simple encode & decode:
+In 2.0.0, `sqids` returns the instance directly. If upgrading from 1.0.x, remove
+any `:instance` lookup and pass the return value to `encode` and `decode`.
+Neither function accepts a map. Keep the options map if you need to save
+settings or build another instance.
 
 ```clojure
-(def sqids
-  (sqids/sqids))
-
-(def id
-  (sqids/encode sqids [1 2 3])) ; "86Rf07"
-
-(def numbers
-  (sqids/decode sqids id)) ; [1 2 3]
+(def options {:min-length 10})
+(def padded (sqids/sqids options))
+(sqids/encode padded [1 2 3]) ; "86Rf07xd4z"
 ```
 
-> **Note**
-> 🚧 Because of the algorithm's design, **multiple IDs can decode back into the
-> same sequence of numbers**. If it's important to your design that IDs are
-> canonical, you have to manually re-encode decoded numbers and check that the
-> generated ID matches.
+Instances can be reused across threads. The JVM supports arbitrary-size
+integers. ClojureScript accepts integers up to 9,007,199,254,740,991.
 
-Enforce a _minimum_ length for IDs:
+Several IDs can decode to the same numbers, including IDs that the blocklist
+would prevent you from generating. To check whether an ID is canonical for
+your settings, encode the decoded numbers again.
 
 ```clojure
-(def sqids
-  (sqids/sqids {:min-length 10}))
-
-(def id
-  (sqids/encode sqids [1 2 3])) ; "86Rf07xd4z"
-
-(def numbers
-  (sqids/decode sqids id)) ; [1 2 3]
+(defn canonical? [id]
+  (= id (sqids/encode codec (sqids/decode codec id))))
 ```
 
-Randomize IDs by providing a custom alphabet:
+An empty sequence encodes to `""`. Decoding returns `[]` for an empty ID, a
+character outside the alphabet, or an integer above the ClojureScript limit
+when running in JavaScript. Invalid arguments and exhausted blocklist retries
+throw `ExceptionInfo`.
+
+## Options
+
+Omitted options use the values in `sqids/default-options`.
+
+- `:alphabet` must contain at least three ASCII characters with no duplicates.
+  The default uses lowercase letters, uppercase letters and digits.
+- `:min-length` sets a minimum length from 0 to 255 for nonempty IDs.
+  The default is 0.
+- `:block-list` replaces the bundled set of words. Use `#{}` to disable filtering.
 
 ```clojure
-(def sqids
-  (sqids/sqids {:alphabet "FxnXM1kBN6cuhsAvjW3Co7l2RePyY8DwaU04Tzt9fHQrqSVKdpimLGIJOgb5ZE"}))
+(def hex-codec (sqids/sqids {:alphabet "0123456789abcdef"}))
+(sqids/encode hex-codec [1 2 3]) ; "489158"
 
-(def id
-  (sqids/encode sqids [1 2 3])) ; "B4aajs"
-
-(def numbers
-  (sqids/decode sqids id)) ; [1 2 3]
+(def filtered (sqids/sqids {:block-list #{"86Rf07"}}))
+(sqids/encode filtered [1 2 3]) ; "se8ojk"
 ```
 
-Prevent specific words from appearing anywhere in the auto-generated IDs:
+Matching ignores case. Three-character words match only whole IDs. Longer words
+containing digits match only at either end. Other longer words match anywhere.
+Words shorter than three characters are ignored.
 
-```clojure
-(def sqids
-  (sqids/sqids {:block-list #{"86Rf07"}}))
+## Development
 
-(def id
-  (sqids/encode sqids [1 2 3])) ; "se8ojk"
+Use Java 21, the Clojure CLI, Node.js 22.22.1+, npm 11.10+, shfmt and
+ShellCheck. On macOS, run `bin/setup`. On other platforms, install the tools
+and run these commands once per checkout.
 
-(def numbers
-  (sqids/decode sqids id)) ; [1 2 3]
+```bash
+npm ci
+npm run prepare
 ```
+
+The repository disables npm install scripts, so run `npm run prepare` explicitly
+to enable Husky. On commit, lint-staged formats and checks staged files, then
+Husky runs `bin/kaocha`. To check every tracked file as CI does, run
+`npm run lint:all`. Formatting changes stay in the working tree for review.
+
+Run `bin/kaocha` for just the JVM and ClojureScript tests. Reports go to
+`target/coverage/` and `target/test-results/junit.xml`.
+
+To compare both runtimes with the [TypeScript reference](https://github.com/sqids/sqids-spec),
+run `npm ci` in its checkout, then run this command here.
+
+```bash
+SQIDS_SPEC_DIR=/path/to/sqids-spec bin/parity
+```
+
+`bin/benchmark` checks JVM allocation limits. `bin/benchmark-node` measures
+ClojureScript with advanced optimizations. Compare timings on the same machine
+and runtime.
+
+Run `bin/update-blocklist` with Babashka to refresh the bundled blocklist.
+Run `clojure -T:build jar` to build the source JAR. Run the tests separately.
 
 ## License
 
